@@ -31,33 +31,53 @@ _CARGO_RESULT_RE = re.compile(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+)
 _JEST_TESTS_RE = re.compile(r"Tests:\s+(?:(\d+)\s+failed,\s+)?(?:(\d+)\s+passed,\s+)?(\d+)\s+total")
 
 
+def _run_with_tree_timeout(
+    cmd: list[str], cwd: Path, timeout_sec: int
+) -> tuple[int, str, str, bool]:
+    """Run subprocess and kill the entire process tree on Windows if it times out."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_sec)
+        return proc.returncode, stdout, stderr, False
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                check=False,
+            )
+        else:
+            proc.kill()
+        stdout, stderr = proc.communicate()
+        return -1, stdout or "", stderr or "", True
+
+
 def run_rust_verification(code: str, hidden_tests: str, timeout_sec: int = 45) -> tuple[bool, FailureStage, int, int, str, str]:
     lib_rs = RUST_HARNESS_DIR / "src" / "lib.rs"
     combined = f"{code.rstrip()}\n\n{hidden_tests.lstrip()}\n"
     lib_rs.write_text(combined, encoding="utf-8")
 
-    try:
-        proc = subprocess.run(
-            ["cargo", "test", "--lib", "--color", "never"],
-            cwd=str(RUST_HARNESS_DIR),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_sec,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        out_str = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        return False, "timeout", 0, 0, out_str, "Cargo test timed out"
+    rc, stdout, stderr, timed_out = _run_with_tree_timeout(
+        ["cargo", "test", "--lib", "--color", "never"],
+        RUST_HARNESS_DIR,
+        timeout_sec,
+    )
+    if timed_out:
+        return False, "timeout", 0, 0, stdout, "Cargo test timed out"
 
-    stdout = proc.stdout
-    stderr = proc.stderr
     match = _CARGO_RESULT_RE.search(stdout)
     passed_count = int(match.group(1)) if match else 0
     failed_count = int(match.group(2)) if match else 0
 
-    if proc.returncode == 0 and match and passed_count > 0 and failed_count == 0:
+    if rc == 0 and match and passed_count > 0 and failed_count == 0:
         return True, "none", passed_count, 0, stdout, stderr
 
     if match:
@@ -74,55 +94,32 @@ def run_rn_verification(code: str, hidden_tests: str, timeout_sec: int = 60) -> 
     npx_cmd = "npx.cmd" if os.name == "nt" else "npx"
 
     # Step 1: Strict TypeScript check
-    try:
-        tsc_proc = subprocess.run(
-            [npx_cmd, "tsc", "--noEmit"],
-            cwd=str(RN_HARNESS_DIR),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_sec,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        out_str = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        return False, "timeout", 0, 0, out_str, "tsc --noEmit timed out"
+    tsc_rc, tsc_out, tsc_err, tsc_timeout = _run_with_tree_timeout(
+        [npx_cmd, "tsc", "--noEmit"], RN_HARNESS_DIR, timeout_sec
+    )
+    if tsc_timeout:
+        return False, "timeout", 0, 0, tsc_out, "tsc --noEmit timed out"
 
-    if tsc_proc.returncode != 0:
-        return (
-            False,
-            "compile_or_typecheck",
-            0,
-            0,
-            tsc_proc.stdout,
-            tsc_proc.stderr,
-        )
+    if tsc_rc != 0:
+        return False, "compile_or_typecheck", 0, 0, tsc_out, tsc_err
 
     # Step 2: Jest + React Native Testing Library
-    try:
-        jest_proc = subprocess.run(
-            [npx_cmd, "jest", "--runInBand", "--forceExit", "--no-colors"],
-            cwd=str(RN_HARNESS_DIR),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_sec,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        out_str = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        return False, "timeout", 0, 0, out_str, "Jest timed out"
+    jest_rc, jest_out, jest_err, jest_timeout = _run_with_tree_timeout(
+        [npx_cmd, "jest", "--runInBand", "--forceExit", "--no-colors"],
+        RN_HARNESS_DIR,
+        timeout_sec,
+    )
+    if jest_timeout:
+        return False, "timeout", 0, 0, jest_out, "Jest timed out"
 
-    combined_out = f"{jest_proc.stdout}\n{jest_proc.stderr}"
+    combined_out = f"{jest_out}\n{jest_err}"
     match = _JEST_TESTS_RE.search(combined_out)
     failed_count = int(match.group(1)) if (match and match.group(1)) else 0
     passed_count = int(match.group(2)) if (match and match.group(2)) else 0
 
-    if jest_proc.returncode == 0 and passed_count > 0 and failed_count == 0:
-        return True, "none", passed_count, 0, jest_proc.stdout, jest_proc.stderr
-    return False, "unit_tests", passed_count, max(1, failed_count), jest_proc.stdout, jest_proc.stderr
+    if jest_rc == 0 and passed_count > 0 and failed_count == 0:
+        return True, "none", passed_count, 0, jest_out, jest_err
+    return False, "unit_tests", passed_count, max(1, failed_count), jest_out, jest_err
 
 
 def export_task_json_files() -> None:
