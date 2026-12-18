@@ -21,6 +21,7 @@ from runner.extract import extract_code
 from runner.models import (
     BenchmarkReport,
     EvalTask,
+    FailureStage,
     LanguageTrack,
     TaskRunResult,
     TrackSummary,
@@ -39,7 +40,7 @@ SYSTEM_PROMPT = (
 def query_ollama(
     base_url: str,
     model: str,
-    prompt: str,
+    messages: list[dict[str, str]],
     think: bool,
     num_ctx: int,
     num_predict: int,
@@ -62,10 +63,7 @@ def query_ollama(
         "think": think,
         "stream": False,
         "keep_alive": "20m",
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ],
+        "messages": messages,
         "options": options,
     }
 
@@ -88,17 +86,14 @@ def query_ollama(
 def query_openai_compatible(
     base_url: str,
     model: str,
-    prompt: str,
+    messages: list[dict[str, str]],
     think: bool,
     num_predict: int,
     timeout_sec: int = 240,
 ) -> tuple[str, int, int]:
     payload: dict[str, Any] = {
         "model": model,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ],
+        "messages": messages,
         "temperature": 0.0,
         "max_tokens": num_predict,
         "presence_penalty": 0.0,
@@ -124,6 +119,35 @@ def query_openai_compatible(
     return content, prompt_tokens, eval_tokens
 
 
+def _query_backend(
+    backend: str,
+    base_url: str,
+    model: str,
+    messages: list[dict[str, str]],
+    think: bool,
+    num_ctx: int,
+    num_predict: int,
+    num_gpu: int | None,
+) -> tuple[str, int, int]:
+    if backend == "openai":
+        return query_openai_compatible(
+            base_url=base_url,
+            model=model,
+            messages=messages,
+            think=think,
+            num_predict=num_predict,
+        )
+    return query_ollama(
+        base_url=base_url,
+        model=model,
+        messages=messages,
+        think=think,
+        num_ctx=num_ctx,
+        num_predict=num_predict,
+        num_gpu=num_gpu,
+    )
+
+
 def evaluate_single_task(
     task: EvalTask,
     index: int,
@@ -135,85 +159,122 @@ def evaluate_single_task(
     num_ctx: int,
     num_predict: int,
     num_gpu: int | None,
+    retries: int = 0,
 ) -> TaskRunResult:
     print(f"[{index:02d}/{total:02d}] {task.task_id} ({task.difficulty}) ... ", end="", flush=True)
-    t_gen_start = time.perf_counter()
-    try:
-        if backend == "openai":
-            raw_response, p_toks, e_toks = query_openai_compatible(
+    messages: list[dict[str, str]] = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": task.prompt},
+    ]
+
+    total_gen_sec = 0.0
+    total_ver_sec = 0.0
+    total_p_toks = 0
+    total_e_toks = 0
+    raw_response = ""
+    code = ""
+    ok = False
+    stage: FailureStage = "generation_error"
+    n_pass = 0
+    n_fail = 0
+    v_out = ""
+    v_err = ""
+
+    for attempt in range(retries + 1):
+        t_gen_start = time.perf_counter()
+        try:
+            raw_response, p_toks, e_toks = _query_backend(
+                backend=backend,
                 base_url=base_url,
                 model=model,
-                prompt=task.prompt,
-                think=think,
-                num_predict=num_predict,
-            )
-        else:
-            raw_response, p_toks, e_toks = query_ollama(
-                base_url=base_url,
-                model=model,
-                prompt=task.prompt,
+                messages=messages,
                 think=think,
                 num_ctx=num_ctx,
                 num_predict=num_predict,
                 num_gpu=num_gpu,
             )
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        gen_sec = time.perf_counter() - t_gen_start
-        print(f"GEN_ERROR ({gen_sec:.1f}s): {exc}", flush=True)
-        return TaskRunResult(
-            task_id=task.task_id,
-            track=task.track,
-            title=task.title,
-            difficulty=task.difficulty,
-            focus_area=task.focus_area,
-            passed=False,
-            failure_stage="generation_error",
-            tests_passed=0,
-            tests_failed=0,
-            generation_seconds=round(gen_sec, 2),
-            verification_seconds=0.0,
-            prompt_eval_count=0,
-            eval_count=0,
-            extracted_code="",
-            raw_response="",
-            verifier_stdout="",
-            verifier_stderr=str(exc),
-        )
-    gen_sec = time.perf_counter() - t_gen_start
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            total_gen_sec += time.perf_counter() - t_gen_start
+            print(f"GEN_ERROR ({total_gen_sec:.1f}s): {exc}", flush=True)
+            return TaskRunResult(
+                task_id=task.task_id,
+                track=task.track,
+                title=task.title,
+                difficulty=task.difficulty,
+                focus_area=task.focus_area,
+                passed=False,
+                failure_stage="generation_error",
+                tests_passed=0,
+                tests_failed=0,
+                generation_seconds=round(total_gen_sec, 2),
+                verification_seconds=round(total_ver_sec, 2),
+                prompt_eval_count=total_p_toks,
+                eval_count=total_e_toks,
+                extracted_code=code,
+                raw_response=raw_response,
+                verifier_stdout=v_out,
+                verifier_stderr=str(exc),
+            )
+        total_gen_sec += time.perf_counter() - t_gen_start
+        total_p_toks += p_toks
+        total_e_toks += e_toks
 
-    code = extract_code(raw_response, task.track)
-    if not code:
-        print(f"EMPTY_CODE (gen {gen_sec:.1f}s, {e_toks} toks)", flush=True)
-        return TaskRunResult(
-            task_id=task.task_id,
-            track=task.track,
-            title=task.title,
-            difficulty=task.difficulty,
-            focus_area=task.focus_area,
-            passed=False,
-            failure_stage="empty_extraction",
-            tests_passed=0,
-            tests_failed=0,
-            generation_seconds=round(gen_sec, 2),
-            verification_seconds=0.0,
-            prompt_eval_count=p_toks,
-            eval_count=e_toks,
-            extracted_code="",
-            raw_response=raw_response,
-            verifier_stdout="",
-            verifier_stderr="No code block extracted from model response.",
-        )
+        code = extract_code(raw_response, task.track)
+        if not code:
+            stage = "empty_extraction"
+            v_out = ""
+            v_err = "No code block extracted from model response."
+            if attempt < retries:
+                messages.append({"role": "assistant", "content": raw_response})
+                messages.append({
+                    "role": "user",
+                    "content": "Your previous response did not contain a complete fenced code block. Output ONLY a single fenced code block with the complete solution.",
+                })
+                continue
+            print(f"EMPTY_CODE (gen {total_gen_sec:.1f}s, {total_e_toks} toks)", flush=True)
+            return TaskRunResult(
+                task_id=task.task_id,
+                track=task.track,
+                title=task.title,
+                difficulty=task.difficulty,
+                focus_area=task.focus_area,
+                passed=False,
+                failure_stage="empty_extraction",
+                tests_passed=0,
+                tests_failed=0,
+                generation_seconds=round(total_gen_sec, 2),
+                verification_seconds=round(total_ver_sec, 2),
+                prompt_eval_count=total_p_toks,
+                eval_count=total_e_toks,
+                extracted_code="",
+                raw_response=raw_response,
+                verifier_stdout="",
+                verifier_stderr=v_err,
+            )
 
-    t_ver_start = time.perf_counter()
-    if task.track == "rust":
-        ok, stage, n_pass, n_fail, v_out, v_err = run_rust_verification(code, task.hidden_tests)
-    else:
-        ok, stage, n_pass, n_fail, v_out, v_err = run_rn_verification(code, task.hidden_tests)
-    ver_sec = time.perf_counter() - t_ver_start
+        t_ver_start = time.perf_counter()
+        if task.track == "rust":
+            ok, stage, n_pass, n_fail, v_out, v_err = run_rust_verification(code, task.hidden_tests)
+        else:
+            ok, stage, n_pass, n_fail, v_out, v_err = run_rn_verification(code, task.hidden_tests)
+        total_ver_sec += time.perf_counter() - t_ver_start
+
+        if ok or attempt >= retries:
+            break
+
+        err_snippet = (v_err.strip() or v_out.strip())[-1500:]
+        messages.append({"role": "assistant", "content": raw_response})
+        messages.append({
+            "role": "user",
+            "content": (
+                f"Verification failed at `{stage}` with:\n```text\n{err_snippet}\n```\n"
+                "Fix the code and return ONLY the complete corrected fenced code block."
+            ),
+        })
 
     badge = "PASS" if ok else f"FAIL:{stage}"
     print(
-        f"{badge} | tests={n_pass}P/{n_fail}F | gen={gen_sec:.1f}s ({e_toks}t) | ver={ver_sec:.1f}s",
+        f"{badge} | tests={n_pass}P/{n_fail}F | gen={total_gen_sec:.1f}s ({total_e_toks}t) | ver={total_ver_sec:.1f}s",
         flush=True,
     )
     return TaskRunResult(
@@ -226,10 +287,10 @@ def evaluate_single_task(
         failure_stage=stage,
         tests_passed=n_pass,
         tests_failed=n_fail,
-        generation_seconds=round(gen_sec, 2),
-        verification_seconds=round(ver_sec, 2),
-        prompt_eval_count=p_toks,
-        eval_count=e_toks,
+        generation_seconds=round(total_gen_sec, 2),
+        verification_seconds=round(total_ver_sec, 2),
+        prompt_eval_count=total_p_toks,
+        eval_count=total_e_toks,
         extracted_code=code,
         raw_response=raw_response,
         verifier_stdout=v_out[-3000:],
@@ -327,6 +388,7 @@ def main() -> int:
     parser.add_argument("--num-ctx", type=int, default=4096)
     parser.add_argument("--num-predict", type=int, default=2048)
     parser.add_argument("--num-gpu", type=int, default=33)
+    parser.add_argument("--retries", type=int, default=0, help="Compiler/test feedback retries")
     parser.add_argument("--tag", default="baseline", help="Label for output report filename")
     args = parser.parse_args()
 
@@ -355,6 +417,7 @@ def main() -> int:
             num_ctx=args.num_ctx,
             num_predict=args.num_predict,
             num_gpu=args.num_gpu,
+            retries=args.retries,
         )
         results.append(res)
 
