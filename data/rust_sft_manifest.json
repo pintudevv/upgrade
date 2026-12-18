@@ -1,0 +1,12 @@
+{
+  "source": "https://github.com/exercism/rust",
+  "license": "MIT",
+  "total_examples": 95,
+  "practice_examples": 86,
+  "concept_examples": 9,
+  "max_approx_tokens": 4723,
+  "avg_approx_tokens": 1242.8,
+  "over_4096_approx_tokens": 1,
+  "eval_overlap_checked": true,
+  "synthetic_llm_data": false
+}

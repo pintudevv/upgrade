@@ -1,0 +1,39 @@
+{
+  "_notice": "TRAINING POOL. Must never include eval tasks from tasks/*.py.",
+  "source": "https://github.com/exercism/rust",
+  "license": "MIT",
+  "source_commit": "9ec3e70e4e6dcce1ce9153a964a663fee58e4022",
+  "verified_count": 86,
+  "total_tests": 1339,
+  "by_difficulty": {
+    "1": 19,
+    "4": 51,
+    "7": 9,
+    "10": 7
+  },
+  "excluded_up_front": {
+    "gigasecond": "needs external crates",
+    "minesweeper": "deprecated",
+    "beer-song": "deprecated",
+    "bottle-song": "needs external crates",
+    "diffie-hellman": "deprecated",
+    "hexadecimal": "deprecated",
+    "nucleotide-codons": "deprecated",
+    "two-fer": "deprecated",
+    "robot-name": "needs external crates",
+    "simple-cipher": "needs external crates",
+    "macros": "multi-file (src=2, tests=1)",
+    "pov": "needs external crates",
+    "forth": "multi-file (src=1, tests=2)",
+    "grep": "needs external crates",
+    "scale-generator": "deprecated",
+    "doubly-linked-list": "multi-file (src=2, tests=3)"
+  },
+  "rejected_by_verification": {
+    "alphametics": "reference failed tests",
+    "decimal": "reference failed tests",
+    "pig-latin": "reference failed tests",
+    "poker": "reference failed tests"
+  },
+  "elapsed_seconds": 48.2
+}

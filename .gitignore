@@ -1,0 +1,17 @@
+# Binaries & model weights
+bin/
+*.gguf
+Modelfile.rust-lora
+
+# Build & test caches
+rust_harness/target/
+rn_harness/node_modules/
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+
+# Raw cloned repos & temp cargo workdirs
+data/raw/
+data/.work/
+data/*.b64

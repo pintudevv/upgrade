@@ -1,0 +1,14 @@
+[
+  {
+    "pool_slug": "phone-number",
+    "eval_task": "rust_05_trie_autocomplete",
+    "keyword_hits": [
+      "trie",
+      "prefix"
+    ],
+    "identifier_jaccard": 0.008,
+    "shared_identifiers": [
+      "not"
+    ]
+  }
+]
