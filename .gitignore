@@ -4,14 +4,18 @@ bin/
 Modelfile.rust-lora
 
 # Build & test caches
-rust_harness/target/
-rn_harness/node_modules/
+**/target/
+**/node_modules/
 __pycache__/
 *.py[cod]
 .mypy_cache/
 .ruff_cache/
+eval/.cargo_work/
+rl/.smoke_work/
 
 # Raw cloned repos & temp cargo workdirs
 data/raw/
 data/.work/
-data/*.b64
+archive/qwen/data/raw/
+archive/qwen/data/.work/
+*.b64
