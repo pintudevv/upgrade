@@ -1,6 +1,9 @@
 # Binaries & model weights
 bin/
 *.gguf
+*.zip
+*.safetensors
+adapters/**/tokenizer.json
 Modelfile.rust-lora
 
 # Build & test caches
