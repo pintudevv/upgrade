@@ -67,3 +67,20 @@ Held-out test sets (**ANALYSIS ONLY — NEVER USED FOR TRAINING**):
   - `vs 4bit_grpo_v1 [p2]`: `fixed=1 ['rust_06_interval_set'] | broken=0 []` (net **`+1`**, `2/10`)
 
 **Takeaway:** Step 5 v1 (rejection sampling + real repair SFT from the 4-bit base) improved 0-retry `HumanEval-Rust` `pass@0` from **71.3% (117/164) → 72.6% (119/164)** (`+2` vs `4bit_base`, `+3` vs `4bit_grpo_v1`), passing the regression guardrail cleanly.
+
+---
+
+## Step 1 (Pass@8 Baseline): Mean Pass Rate Over 8 Samples (`HumanEval-Rust`, `temp=0.8`, `max_new_tokens=3072`)
+
+- **Purpose:** Higher-resolution baseline metric for final model comparisons (reducing greedy single-sample noise).
+- **Storage:** Synced to Google Drive (`upgrade/eval/he_pass8_4bit_base.jsonl`, `upgrade/eval/he_pass8_4bit_grpo_v1.jsonl`, `upgrade/eval/he_pass8_summary.json`).
+
+| Config | Tasks | Mean Pass Rate (8 samples) | Mean Compile Rate | `>=1/8` Pass | `8/8` Pass | Flaky (`2–6/8`) | `0/8` Pass |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`4bit_base`** | 164 | **68.67%** (`0.6867`) | 84.98% | 138 / 164 | 69 | 41 | 26 |
+| **`4bit_grpo_v1`** | 164 | **68.45%** (`0.6845`) | 85.90% | 135 / 164 | 69 | 38 | 29 |
+
+- **On the 41 base flaky tasks (`2/8 <= passed <= 6/8` for `4bit_base`):** `4bit_base` averages **57.62%** vs `4bit_grpo_v1` **61.28%** (`+3.66%`), while overall `mean_pass_rate` across all 164 tasks is flat (`-0.22%`, confirming GRPO v1 is within sampling noise).
+- **Base model flaky tasks (41 tasks, `base -> grpo_v1` out of 8):**
+  `Rust/1 (5->7)`, `Rust/11 (5->6)`, `Rust/17 (2->3)`, `Rust/21 (5->6)`, `Rust/36 (2->2)`, `Rust/39 (2->6)`, `Rust/44 (3->6)`, `Rust/49 (2->3)`, `Rust/62 (5->8)`, `Rust/65 (4->2)`, `Rust/74 (6->8)`, `Rust/75 (6->7)`, `Rust/76 (4->5)`, `Rust/81 (6->5)`, `Rust/83 (2->2)`, `Rust/84 (6->2)`, `Rust/85 (6->7)`, `Rust/86 (6->7)`, `Rust/89 (6->7)`, `Rust/93 (5->1)`, `Rust/95 (4->4)`, `Rust/96 (4->3)`, `Rust/105 (5->2)`, `Rust/108 (6->2)`, `Rust/110 (6->8)`, `Rust/111 (5->3)`, `Rust/112 (2->0)`, `Rust/118 (3->4)`, `Rust/120 (6->7)`, `Rust/124 (6->7)`, `Rust/127 (6->5)`, `Rust/129 (4->3)`, `Rust/140 (3->3)`, `Rust/142 (5->4)`, `Rust/146 (6->8)`, `Rust/147 (5->7)`, `Rust/151 (6->3)`, `Rust/154 (6->8)`, `Rust/156 (4->6)`, `Rust/158 (5->6)`, `Rust/159 (4->8)`.
+
