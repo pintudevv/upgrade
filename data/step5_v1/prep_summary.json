@@ -1,0 +1,19 @@
+{
+  "pool_total": 422,
+  "passing_solutions_total": 519,
+  "passing_by_pass_rate": {
+    "1/8": 13,
+    "2/8": 30,
+    "3/8": 14,
+    "4/4": 383,
+    "4/8": 11,
+    "5/8": 22,
+    "6/8": 22,
+    "7/8": 24
+  },
+  "repair_candidates_total": 187,
+  "repair_cands_by_tag": {
+    "too_hard": 111,
+    "train_band": 76
+  }
+}
