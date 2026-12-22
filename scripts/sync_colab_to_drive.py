@@ -3,6 +3,7 @@ import argparse
 import json
 import pathlib
 import sys
+import time
 import urllib.parse
 import urllib.request
 
@@ -59,6 +60,9 @@ def main():
     ap.add_argument("--base-url", default="")
     ap.add_argument("--token", default="")
     ap.add_argument("--push-cf", action="store_true")
+    ap.add_argument("--watch", type=int, default=0, help="Poll and sync every N seconds")
+    ap.add_argument("--only-pass8", action="store_true")
+    ap.add_argument("--only-cf", action="store_true")
     args = ap.parse_args()
 
     base_url = args.base_url
@@ -93,17 +97,48 @@ def main():
             ("step5_v1/eval_humaneval_fair.jsonl", LOCAL_DATA / "step5_v1" / "eval_humaneval_fair.jsonl", "upgrade/eval/step5_v1_humaneval_fair.jsonl"),
             ("step5_v1/eval_rust10_fair.jsonl", LOCAL_DATA / "step5_v1" / "eval_rust10_fair.jsonl", "upgrade/eval/step5_v1_rust10_fair.jsonl"),
             ("step5_v1/eval_summary_fair.json", LOCAL_DATA / "step5_v1" / "eval_summary_fair.json", "upgrade/eval/step5_v1_summary_fair.json"),
+            ("pass8_eval/he_pass8_4bit_base.jsonl", LOCAL_DATA / "pass8_eval" / "he_pass8_4bit_base.jsonl", "upgrade/eval/he_pass8_4bit_base.jsonl"),
+            ("pass8_eval/he_pass8_4bit_grpo_v1.jsonl", LOCAL_DATA / "pass8_eval" / "he_pass8_4bit_grpo_v1.jsonl", "upgrade/eval/he_pass8_4bit_grpo_v1.jsonl"),
+            ("pass8_eval/he_pass8_summary.json", LOCAL_DATA / "pass8_eval" / "he_pass8_summary.json", "upgrade/eval/he_pass8_summary.json"),
         ]
-        for remote_p, local_p, drive_p in targets:
-            content = fetch_colab_file(base_url, token, remote_p)
-            if content is None:
-                continue
-            local_p.parent.mkdir(parents=True, exist_ok=True)
-            if local_p.exists() and local_p.read_text(encoding="utf-8") == content:
-                continue
-            local_p.write_text(content, encoding="utf-8")
-            res = bridge.rpc("driveUpload", {"srcPath": str(local_p.resolve()), "drivePath": drive_p})
-            print(f"Synced {remote_p} -> Drive ({res.get('bytes')} bytes)", flush=True)
+        if args.only_pass8:
+            targets = [
+                ("pass8_eval/he_pass8_4bit_base.jsonl", LOCAL_DATA / "pass8_eval" / "he_pass8_4bit_base.jsonl", "upgrade/eval/he_pass8_4bit_base.jsonl"),
+                ("pass8_eval/he_pass8_4bit_grpo_v1.jsonl", LOCAL_DATA / "pass8_eval" / "he_pass8_4bit_grpo_v1.jsonl", "upgrade/eval/he_pass8_4bit_grpo_v1.jsonl"),
+                ("pass8_eval/he_pass8_summary.json", LOCAL_DATA / "pass8_eval" / "he_pass8_summary.json", "upgrade/eval/he_pass8_summary.json"),
+            ]
+        elif args.only_cf:
+            targets = [
+                ("cf_expansion/cf_manifest.json", LOCAL_DATA / "codeforces_1000_1300" / "cf_manifest.json", "upgrade/data/codeforces_1000_1300/cf_manifest.json"),
+                ("cf_expansion/cf_pool.jsonl", LOCAL_DATA / "codeforces_1000_1300" / "cf_pool.jsonl", "upgrade/data/codeforces_1000_1300/cf_pool.jsonl"),
+                ("cf_expansion/cf_samples.jsonl", LOCAL_DATA / "codeforces_1000_1300" / "cf_samples.jsonl", "upgrade/data/codeforces_1000_1300/cf_samples.jsonl"),
+                ("cf_expansion/cf_summary.json", LOCAL_DATA / "codeforces_1000_1300" / "cf_summary.json", "upgrade/data/codeforces_1000_1300/cf_summary.json"),
+            ]
+        while True:
+            for remote_p, local_p, drive_p in targets:
+                try:
+                    content = fetch_colab_file(base_url, token, remote_p)
+                    if content is None:
+                        continue
+                    local_p.parent.mkdir(parents=True, exist_ok=True)
+                    if local_p.exists() and local_p.read_text(encoding="utf-8") == content:
+                        continue
+                    local_p.write_text(content, encoding="utf-8")
+                    res = bridge.rpc("driveUpload", {"srcPath": str(local_p.resolve()), "drivePath": drive_p})
+                    print(f"Synced {remote_p} -> Drive ({res.get('bytes')} bytes)", flush=True)
+                except Exception as e:
+                    print(f"Sync warn ({remote_p}): {e}", flush=True)
+            if args.watch <= 0:
+                break
+            time.sleep(args.watch)
+            try:
+                srvs = bridge.rpc("listServers", {}).get("servers", [])
+                if srvs:
+                    ci = srvs[-1]["connectionInformation"]
+                    base_url = ci["baseUrl"]
+                    token = ci.get("token", "")
+            except Exception as e:
+                print(f"listServers warn: {e}", flush=True)
     finally:
         bridge.close()
 
