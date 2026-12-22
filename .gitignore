@@ -3,8 +3,28 @@ bin/
 *.gguf
 *.zip
 *.safetensors
+*.bin
+*.pt
+*.pth
 adapters/**/tokenizer.json
 Modelfile.rust-lora
+
+# Credentials & secrets
+.env
+.env.*
+*credentials*.json
+*client_secret*.json
+*token*.json
+!adapters/**/tokenizer*.json
+*.pem
+*.key
+
+# Large generated datasets
+data/**/*.jsonl
+data/codeforces_1000_1300/
+data/codeforces_pilot/
+data/pass8_eval/
+data/eval_baselines/
 
 # Build & test caches
 **/target/

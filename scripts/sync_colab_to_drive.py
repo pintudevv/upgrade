@@ -1,6 +1,7 @@
 """Pull/push files between active colab-rust L4 runtime (Jupyter Contents API) and Google Drive."""
 import argparse
 import json
+import os
 import pathlib
 import sys
 import time
@@ -10,7 +11,8 @@ import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from drive_sync import ShimBridge
 
-LOCAL_DATA = pathlib.Path(r"C:\Users\Piyush\.gemini\antigravity\scratch\qwen-lora-eval\data")
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+LOCAL_DATA = pathlib.Path(os.environ.get("UPGRADE_DATA_DIR", str(REPO_ROOT / "data")))
 
 
 def make_headers(token: str) -> dict:

@@ -1,12 +1,14 @@
 """Sync files/folders with Google Drive using colab-rust's authenticated OAuth shim."""
 import argparse
 import json
+import os
 import pathlib
 import subprocess
 import sys
 import time
 
-COLAB_RUST_DIR = pathlib.Path(r"C:\Users\Piyush\.gemini\antigravity\scratch\colab-rust")
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+COLAB_RUST_DIR = pathlib.Path(os.environ.get("COLAB_RUST_DIR", str(REPO_ROOT.parent / "colab-rust")))
 
 
 class ShimBridge:

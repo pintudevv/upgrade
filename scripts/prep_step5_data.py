@@ -1,12 +1,15 @@
 """Prepare Step 5 v1 passing solutions (max 2/problem, deduped) and repair-candidate inputs from pool_v1 + samples_v1."""
 import difflib
 import json
+import os
 import pathlib
 import re
 from collections import Counter
 
-DATA_DIR = pathlib.Path(r"C:\Users\Piyush\.gemini\antigravity\scratch\qwen-lora-eval\data\rust_pool")
-OUT_DIR = pathlib.Path(r"C:\Users\Piyush\.gemini\antigravity\scratch\qwen-lora-eval\data\step5_v1")
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+DATA_ROOT = pathlib.Path(os.environ.get("UPGRADE_DATA_DIR", str(REPO_ROOT / "data")))
+DATA_DIR = DATA_ROOT / "rust_pool"
+OUT_DIR = DATA_ROOT / "step5_v1"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 

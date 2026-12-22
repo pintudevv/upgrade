@@ -42,7 +42,7 @@
 - Step 32: `reward=0.594`, `clipped_ratio=0.000`
 - Step 43: `reward=0.666`, `clipped_ratio=0.000`, `mean_length=501.1`
 - `kl` stayed very tight (`~0.00014–0.00025`), `train_loss=0.0105`.
-- Artifact: `/content/gemma4_e4b_rust_grpo_v1_adapter.zip` (`251.63 MB`), downloaded via Colab browser (user confirmed downloaded; not yet located in `C:\Users\Piyush\Downloads`).
+- Artifact: `/content/gemma4_e4b_rust_grpo_v1_adapter.zip` (`251.63 MB`), downloaded via Colab browser.
 
 ### B. Custom 10-Task Hard Rust Suite (`archive/qwen/tasks/rust_tasks.json`, zero-shot)
 - Initial run (`max_new_tokens=1536`): **1/10 passed | 3/10 compiled**. Six tasks (`03, 04, 05, 06, 08, 09`) all stopped at `42.3s–42.4s` (hit the 1536-token cap).

@@ -1,77 +1,79 @@
-# Project Upgrade — Gemma 4 E4B + Language LoRA Adapters
+# Project Upgrade
 
-Building an offline, local coding assistant for a 4 GB VRAM laptop by training **language-specific LoRA adapters** on top of a single frozen open-weight base model.
-
----
-
-## 1. Hardware & Base Model
-
-- **Training:** Google Colab Pro (NVIDIA L4 GPU, ~22.5 GB VRAM, ~53 GB RAM)
-- **Local Inference (Laptop):** NVIDIA RTX 3050 (4 GB VRAM), 16 GB RAM, Intel i7
-- **Base Model:** [`unsloth/gemma-4-E4B-it`](https://huggingface.co/unsloth/gemma-4-E4B-it) (**Gemma 4 E4B Instruct**)
-  - **Why Gemma 4 E4B:** One unified base model that fits on a 4 GB laptop in quantized GGUF, supports **multimodal image input**, and handles **multiple human languages** (English first, then Hindi and Gujarati).
+Project Upgrade fine-tunes **Gemma 4 E4B** (`unsloth/gemma-4-E4B-it-unsloth-bnb-4bit`) into a Rust specialist (and next a React specialist) using modular LoRA adapters, aiming for a fully offline coding assistant on a 4 GB laptop GPU (RTX 3050). Training uses reinforcement learning (GRPO) with verifiable rewards, where the Rust compiler (`rustc`/`cargo`) and unit tests grade every generated solution.
 
 ---
 
-## 2. Architecture: One Frozen Base + Modular LoRA Adapters
+## Results
 
-Instead of merging separate full models per language, we keep **one frozen Gemma 4 E4B base model** and train **separate LoRA adapters** on the exact same base model:
+All evaluations use identical settings (`max_new_tokens=3072`, `temperature=0` for greedy, `temperature=0.8` for `pass@8`). Full per-run breakdowns and per-task flip analyses are in [`eval/RESULTS.md`](eval/RESULTS.md).
 
-- `adapters/rust/` — **Rust specialist** (first priority)
-- `adapters/react/` — **React / TypeScript specialist** (second priority, reusing our React dataset)
+| Model / Adapter | HumanEval-Rust (0 retries) | HumanEval-Rust (2 retries) | `pass@8` Mean Pass Rate (`temp=0.8`) |
+|---|---:|---:|---:|
+| **`4bit_base`** (Gemma 4 E4B) | **71.3%** (117/164) | 75.6% (124/164) | **68.67%** |
+| **`4bit_grpo_v1`** | 70.7% (116/164) | **78.0%** (128/164) | 68.45% |
 
----
+Most of the gain so far comes from compiler and test-failure feedback retries; GRPO v1 is flat on `pass@8` because the initial verifiable training pool was too small (76 `train_band` problems).
 
-## 3. How We Change Weights (Rust Training Pipeline)
-
-### Stage 1: Supervised Fine-Tuning (SFT)
-- **Notebook:** [`notebooks/rust_sft_gemma4_e4b.ipynb`](notebooks/rust_sft_gemma4_e4b.ipynb)
-- **Method:** Unsloth LoRA in **`bf16`** (`load_in_4bit=False`, `r=32`, `lora_alpha=64`, targeting attention + MLP projections `q/k/v/o/gate/up/down_proj`).
-- **Dataset:** [`Fortytwo-Network/Strandset-Rust-v1`](https://huggingface.co/datasets/Fortytwo-Network/Strandset-Rust-v1), filtered to code-producing categories:
-  - `code_generation`, `code_completion`, `bug_detection`, `refactoring` / `code_refactoring`, `optimization`, `test_generation`.
-
-### Stage 2: Reinforcement Learning (GRPO with Verifiable Reward)
-- **Reward Engine:** [`rl/reward.py`](rl/reward.py)
-- **Method:** GRPO (Unsloth / TRL) where the model generates candidate Rust solutions and is scored against the real Rust compiler and test runner in a sandboxed temp directory (reusing a pre-warmed Cargo workspace with parallel workers, timeouts, and Linux memory limits):
-  - **`0.0`** — Does not compile (or reward-hacking detected: `todo!()`, `unimplemented!()`, `#[cfg(test)]`, `#[ignore]`, skipped tests)
-  - **`0.3`** — Compiles cleanly (`cargo check --offline`)
-  - **`+0.1`** — Zero `cargo clippy` warnings
-  - **`+0.6`** — Proportional to unit tests passed (`passed / total` via `cargo test --offline`)
-  - **Penalties:** Optional deductions for `unsafe` blocks or excessive `.unwrap()` calls (`> 2`)
-
-### Evaluation (Before & After Each Stage)
-- **Evaluator:** [`eval/humaneval_rust.py`](eval/humaneval_rust.py)
-- **Benchmark:** [`diversoailab/humaneval-rust`](https://huggingface.co/datasets/diversoailab/humaneval-rust) (`pass@1` and compile rate).
+**Held-out test sets:** `diversoailab/humaneval-rust` (164 tasks) and our 10-task `rust10` suite are strictly held out for evaluation and are never used for training.
 
 ---
 
-## 4. Repository Structure
+## Current Pipeline
+
+- **Fair evaluation:** Identical prompt templates, `max_new_tokens=3072`, and seeds across every configuration, with per-task flip analysis (`fixed` vs. `broken`) and 8-sample `pass@8` (`temp=0.8`) to reduce greedy single-sample noise.
+- **Compiler + test-failure feedback retries:** Up to 2 retries feeding real `rustc` compile errors and failing `cargo test` output back to the model.
+- **Verified training problem pool (`data/rust_pool/`):** Combined `exercism/rust` + `MultiPL-E` (`mbpp-rs`), each verified in a sandboxed Cargo workspace (reference solution passes, `todo!()` stub fails), deduplicated against `HumanEval-Rust` and `rust10`, and tagged by base-model pass rate (`too_easy`, `train_band`, `too_hard`).
+- **Codeforces expansion:** Filtering `open-r1/codeforces` (`verifiable`, ratings `1000–1300`, stdio I/O, no generated checker, `>= 2` official tests) for GRPO v2, with adaptive base-model sampling and overlap checks against held-out benchmarks.
+- **Sandboxed Cargo reward (`rl/reward.py`):** Pre-built Cargo workspace with timeouts and anti-reward-hacking checks; GRPO v2 reward weights `0.1` for compilation + `0.9` for unit tests passed.
+
+---
+
+## What Didn't Work and Why
+
+- **Strandset-Rust SFT (`67.1%` → `44.5%`):** Training on `Fortytwo-Network/Strandset-Rust-v1` (300 steps, `lr=1e-4`) mixed crate-internal snippets and non-standalone formats, causing format drift away from standalone compilable Rust functions. That checkpoint was discarded.
+- **Rejection sampling + repair SFT v1:** Neutral (`119/164` 0-retry, `124/164` 2-retry on `HumanEval-Rust`) because only 173 verified examples (104 `train_band` solutions + 69 real repair pairs) were available.
+- **GRPO v1:** Produced a small gain with retries (`75.6%` → `78.0%`), but remained flat on `pass@8` (`68.45%` vs. `68.67%`) with KL staying near `~0.0002` due to the 76-problem training pool.
+
+---
+
+## Next Steps and Compute Needed
+
+- **GRPO v2 (Colab L4):** Run 75–100+ steps on several hundred verified `train_band` problems mixing Codeforces (`"program"`) and `pool_v1` (`"function"`), with `0.1` compile + `0.9` test reward and checkpoints every 25 steps.
+- **Teacher distillation (G4 GPU):** Use Gemma 4 31B as a teacher on a G4 GPU to generate verified Rust solutions for distillation into Gemma 4 E4B.
+- **Deployment & expansion:** Train the React/TypeScript LoRA adapter on the same frozen base, export to GGUF for local `llama.cpp` inference, and add a local hybrid-search memory system.
+
+---
+
+## Repository Structure
 
 ```text
-├── adapters/
-│   ├── rust/                  # Trained Rust LoRA adapter
-│   └── react/                 # Trained React LoRA adapter
-├── data/                      # Gemma 4 training datasets
-├── eval/
-│   └── humaneval_rust.py      # HumanEval-Rust pass@1 & compile evaluator
-├── notebooks/
-│   └── rust_sft_gemma4_e4b.ipynb  # Colab Pro Stage 1 SFT notebook
-├── rl/
-│   └── reward.py              # Sandboxed Rust GRPO reward (check + clippy + test)
-└── archive/
-    └── qwen/                  # Preserved Qwen3.5 & Qwen2.5-Coder datasets, scripts,
-                               # harnesses, notebooks, and benchmark reports (see README)
+.
+├── adapters/       # Trained LoRA adapters (weights gitignored)
+├── archive/qwen/   # Archived Qwen2.5-Coder / Qwen3.5 experiments and baselines
+├── data/           # Processed manifests and summaries (large JSONLs gitignored)
+├── eval/           # Evaluation harnesses (humaneval_rust.py) and RESULTS.md
+├── notebooks/      # Colab training notebooks
+├── rl/             # Sandboxed Rust reward function (reward.py) and GRPO utilities
+├── rust_pool/      # Pool collection, verification, and deduplication modules
+└── scripts/        # Data preparation and Drive sync utilities
 ```
-
-For the earlier Qwen3.5 and Qwen2.5-Coder experiments and why we switched, see [`archive/qwen/README.md`](archive/qwen/README.md).
 
 ---
 
-## 5. Next Plan
+## Hardware
 
-1. **Baseline Gemma 4 E4B:** Run `eval/humaneval_rust.py` on the base `unsloth/gemma-4-E4B-it` model.
-2. **Rust Stage 1 (SFT):** Run `notebooks/rust_sft_gemma4_e4b.ipynb` on Colab Pro (L4), save `adapters/rust/`, and re-run HumanEval-Rust.
-3. **Rust Stage 2 (GRPO):** Prototype a small GRPO loop using `rl/reward.py`, verify no reward hacking, then scale up and evaluate `pass@1` again.
-4. **React Adapter:** Train `adapters/react/` on the same frozen Gemma 4 E4B base model.
-5. **Local Deployment (Later):** Export to GGUF and serve via `llama.cpp` (server/router mode or `llama-swap`) loading Rust/React LoRA adapters dynamically on the RTX 3050 laptop.
-6. **Memory System (Later):** Target a ~16–32K real context window on the laptop plus long-term memory using chunking + linked summaries in a local hybrid-search database (LanceDB and/or Tantivy) with a small embedding model.
+- **Training:** Google Colab L4 GPU (22.5 GB VRAM) for fine-tuning, sampling, and evaluation; G4 GPU planned for 31B teacher generation.
+- **Local inference target:** Laptop with NVIDIA RTX 3050 (4 GB VRAM) and 16 GB system RAM.
+
+---
+
+## Credits & Licenses
+
+- **Repository code:** MIT License (see [`LICENSE`](LICENSE)).
+- **Datasets:**
+  - `exercism/rust` — MIT License
+  - `nuprl/MultiPL-E` (`mbpp-rs`) — MIT License
+  - `open-r1/codeforces` — CC-BY-4.0 (attribution to Open-R1 / Codeforces)
+  - `diversoailab/humaneval-rust` — Evaluation only (held-out benchmark)
+- **Models:** Google Gemma 4 E4B (`unsloth/gemma-4-E4B-it-unsloth-bnb-4bit`) — subject to the Gemma Terms of Use.
